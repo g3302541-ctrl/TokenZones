@@ -1,6 +1,7 @@
 # ============================================================
 #  TokenZones — настройки
 #  Цвета: &6 = золотой, &e = жёлтый и т.д.
+#  После правки: /tz reload (кроме coop-spawn-interval-ticks — нужен перезапуск)
 # ============================================================
 
 balance:
@@ -9,16 +10,13 @@ balance:
   # Как часто спавнятся куры в курятнике (в тиках, 20 тиков = 1 секунда)
   coop-spawn-interval-ticks: 40
 
-# ------------------------------------------------------------
-#  Локации (границы задаются командами, тут только правила)
-# ------------------------------------------------------------
 zones:
   1:
     name: "Тыквенное поле"
     type: PUMPKIN
     token-material: ORANGE_DYE
-    token-name: "&6&lТокен 1-й локации"
-    reward: 1            # тыква / арбуз
+    token-name: "&6Токен 1-й локации"
+    reward: 1            # тыква / арбуз (только топором)
     jack-reward: 5       # светильник Джека
     respawn-ticks: 20    # через сколько блок вырастает заново
 
@@ -26,71 +24,63 @@ zones:
     name: "Курятник"
     type: COOP
     token-material: YELLOW_DYE
-    token-name: "&e&lТокен 2-й локации"
-    reward: 2
-    max-chickens: 10        # сколько кур одновременно в загоне
-    spawn-per-cycle: 1      # сколько новых кур за один цикл спавна
-    combo-window-ms: 3000   # пауза между убийствами, после которой комбо сбрасывается
-    combo-step: 0.1         # +10% за каждое убийство подряд
-    combo-max: 2.5          # максимум множителя
-    golden-chance: 0.03     # шанс золотого цыплёнка
-    golden-reward: 15
+    token-name: "&eТокен 2-й локации"
+    reward: 1
+    player-radius: 32       # куры спавнятся, только если игрок ближе этого расстояния
+    max-chickens: 10
+    spawn-per-cycle: 1
+    combo-window-ms: 3000
+    combo-step: 0.1
+    combo-max: 2.5
+    golden-chance: 0.03
+    golden-reward: 7.5
 
   3:
     name: "Тир"
     type: RANGE
     token-material: RED_DYE
-    token-name: "&c&lТокен 3-й локации"
+    token-name: "&cТокен 3-й локации"
     reward: 1
-    distance-divisor: 12    # чем дальше мишень, тем больше: награда * (1 + дистанция / 12)
-    bullseye-multiplier: 3  # яблочко = x3
-    bullseye-radius: 0.15   # размер яблочка в блоках от центра мишени
-    target-cooldown-sec: 3  # мишень "восстанавливается", повторное попадание не засчитывается
+    min-distance: 10        # ближе этого расстояния попадание не засчитывается
+    distance-divisor: 12
+    bullseye-multiplier: 3
+    bullseye-radius: 0.15
+    target-cooldown-sec: 3
 
   4:
     name: "Ягодная роща"
     type: BERRY
     token-material: PURPLE_DYE
-    token-name: "&5&lТокен 4-й локации"
-    reward: 1               # сладкие ягоды
-    glow-reward: 2          # светящиеся ягоды
+    token-name: "&5Токен 4-й локации"
+    reward: 1
     respawn-ticks: 20
-
-  5:
-    name: "Локация 5 (пока не придумана)"
-    type: NONE
-    token-material: LIME_DYE
-    token-name: "&a&lТокен 5-й локации"
 
   6:
     name: "Рыбалка"
     type: FISHING
     token-material: LIGHT_BLUE_DYE
-    token-name: "&b&lТокен 6-й локации"
-    reward: 3
+    token-name: "&bТокен 6-й локации"
+    reward: 1
     golden-chance: 0.04
     golden-multiplier: 10
-    min-wait-ticks: 15      # время до поклёвки (быстро)
+    min-wait-ticks: 15
     max-wait-ticks: 40
 
   7:
     name: "Могильник"
     type: GRAVE
     token-material: GRAY_DYE
-    token-name: "&7&lТокен 7-й локации"
-    reward: 1
-    bone-chance: 0.04       # шанс кости
-    bone-reward: 15
+    token-name: "&7Токен 7-й локации"
+    reward: 1               # по 1 токену за каждый блок
     respawn-ticks: 15
 
   8:
-    name: "Локация 8 (пока не придумана)"
-    type: NONE
+    name: "Босс"
+    type: BOSS
     token-material: PINK_DYE
-    token-name: "&d&lТокен 8-й локации"
-
-  9:
-    name: "Локация 9 (пока не придумана)"
-    type: NONE
-    token-material: WHITE_DYE
-    token-name: "&f&lТокен 9-й локации"
+    token-name: "&dТокен 8-й локации"
+    entity: WITHER_SKELETON    # любой моб: ZOMBIE, SKELETON, IRON_GOLEM, RAVAGER...
+    boss-name: "Босс"
+    health: 1000               # здоровье босса
+    reward: 500                # всего токенов за босса, делится между игроками по нанесённому урону
+    spawn-interval-minutes: 30 # раз в сколько минут появляется

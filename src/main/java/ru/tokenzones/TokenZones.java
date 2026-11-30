@@ -11,6 +11,12 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Projectile;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
@@ -59,7 +65,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
 
     // ====================== Типы и структуры ======================
 
-    enum ZType { PUMPKIN, COOP, RANGE, BERRY, FISHING, GRAVE, NONE }
+    enum ZType { PUMPKIN, COOP, RANGE, BERRY, FISHING, GRAVE, BOSS, NONE }
 
     static final class Zone {
         final int id;
@@ -97,8 +103,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     private static final Set<Material> PUMPKIN_BLOCKS = Set.of(Material.PUMPKIN, Material.MELON, Material.JACK_O_LANTERN);
     private static final Set<Material> GRAVE_BLOCKS = Set.of(Material.SOUL_SAND, Material.SOUL_SOIL, Material.GRAVEL,
             Material.DIRT, Material.COARSE_DIRT);
-    private static final Set<Material> BERRY_BLOCKS = Set.of(Material.SWEET_BERRY_BUSH, Material.CAVE_VINES,
-            Material.CAVE_VINES_PLANT);
+    private static final Set<Material> BERRY_BLOCKS = Set.of(Material.SWEET_BERRY_BUSH);
 
     private final Map<Integer, Zone> zones = new TreeMap<>();
     private final Map<UUID, Location> pos1 = new HashMap<>();
@@ -107,10 +112,13 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     private final Map<String, Long> targetCooldown = new HashMap<>();
     private final Map<Location, BlockData> pending = new HashMap<>();
     private final Random rnd = new Random();
+    private final Map<UUID, Map<UUID, Double>> bossDamage = new HashMap<>();
+    private final Map<Integer, Long> nextBossSpawn = new HashMap<>();
 
     private NamespacedKey tokenKey;
     private NamespacedKey chickenKey;
     private NamespacedKey goldKey;
+    private NamespacedKey bossKey;
     private File dataFile;
 
     // ====================== Жизненный цикл ======================
@@ -121,6 +129,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
         tokenKey = new NamespacedKey(this, "token_zone");
         chickenKey = new NamespacedKey(this, "coop_chicken");
         goldKey = new NamespacedKey(this, "golden");
+        bossKey = new NamespacedKey(this, "boss");
         dataFile = new File(getDataFolder(), "zones.yml");
         loadZones();
 
@@ -134,6 +143,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
 
         long interval = Math.max(10L, getConfig().getLong("balance.coop-spawn-interval-ticks", 40L));
         Bukkit.getScheduler().runTaskTimer(this, this::tickCoops, 40L, interval);
+        Bukkit.getScheduler().runTaskTimer(this, this::tickBosses, 100L, 100L);
         getLogger().info("TokenZones включён. Локаций загружено: " + zones.size());
     }
 
@@ -264,7 +274,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
         }
         ItemStack it = new ItemStack(m, Math.max(1, Math.min(amount, 64)));
         ItemMeta meta = it.getItemMeta();
-        meta.displayName(txt(s.getString("token-name", "&6&lТокен " + zone + "-й локации")));
+        meta.displayName(txt(s.getString("token-name", "&6Токен " + zone + "-й локации")));
         meta.lore(List.of(
                 txt("&7Валюта локации: &f" + s.getString("name", "Локация " + zone))));
         meta.setEnchantmentGlintOverride(true);
@@ -368,8 +378,8 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 if (!PUMPKIN_BLOCKS.contains(m)) {
                     return;
                 }
-                if (!hasTool(p, "_HOE", "_AXE")) {
-                    p.sendActionBar(txt("&cНужна мотыга или топор"));
+                if (!hasTool(p, "_AXE")) {
+                    p.sendActionBar(txt("&cНужен топор"));
                     return;
                 }
                 int amount = m == Material.JACK_O_LANTERN
@@ -379,16 +389,11 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 giveTokens(p, z.id, amount, m == Material.JACK_O_LANTERN ? " &6(светильник Джека!)" : null);
             }
             case BERRY -> {
-                if (!BERRY_BLOCKS.contains(m)) {
+                if (m != Material.SWEET_BERRY_BUSH) {
                     return;
                 }
-                boolean glow = m != Material.SWEET_BERRY_BUSH;
-                if (glow && !b.getBlockData().getAsString().contains("berries=true")) {
-                    return; // лоза без ягод — не трогаем
-                }
-                int amount = glow ? amt(s.getDouble("glow-reward", 2)) : amt(s.getDouble("reward", 1));
                 harvest(b, respawn);
-                giveTokens(p, z.id, amount, glow ? " &e(светящиеся ягоды)" : null);
+                giveTokens(p, z.id, amt(s.getDouble("reward", 1)), null);
             }
             case GRAVE -> {
                 if (!GRAVE_BLOCKS.contains(m)) {
@@ -398,15 +403,8 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                     p.sendActionBar(txt("&cНужна лопата"));
                     return;
                 }
-                int amount = amt(s.getDouble("reward", 1));
-                String extra = null;
-                if (rnd.nextDouble() < s.getDouble("bone-chance", 0.04)) {
-                    amount = amt(s.getDouble("bone-reward", 15));
-                    extra = " &f(Древняя кость!)";
-                    p.playSound(p.getLocation(), Sound.ITEM_BONE_MEAL_USE, 1f, 0.8f);
-                }
                 harvest(b, respawn);
-                giveTokens(p, z.id, amount, extra);
+                giveTokens(p, z.id, amt(s.getDouble("reward", 1)), null);
             }
             default -> {
                 // в остальных локациях блоки просто защищены
@@ -437,7 +435,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
             if (!w.isChunkLoaded(center.getBlockX() >> 4, center.getBlockZ() >> 4)) {
                 continue;
             }
-            if (w.getNearbyPlayers(center, 64).isEmpty()) {
+            if (w.getNearbyPlayers(center, zoneCfg(z.id).getDouble("player-radius", 32)).isEmpty()) {
                 continue;
             }
             ConfigurationSection s = zoneCfg(z.id);
@@ -460,7 +458,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
         for (int attempt = 0; attempt < 15; attempt++) {
             int x = z.minX + rnd.nextInt(z.maxX - z.minX + 1);
             int zz = z.minZ + rnd.nextInt(z.maxZ - z.minZ + 1);
-            for (int y = z.minY; y <= z.maxY - 2; y++) {
+            for (int y = z.minY - 1; y <= z.maxY - 2; y++) {
                 Block floor = w.getBlockAt(x, y, zz);
                 Block a1 = w.getBlockAt(x, y + 1, zz);
                 Block a2 = w.getBlockAt(x, y + 2, zz);
@@ -475,7 +473,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                         ch.getPersistentDataContainer().set(chickenKey, PersistentDataType.INTEGER, zoneId);
                         if (golden) {
                             ch.getPersistentDataContainer().set(goldKey, PersistentDataType.BYTE, (byte) 1);
-                            ch.customName(txt("&6&lЗолотой цыплёнок"));
+                            ch.customName(txt("&6Золотой цыплёнок"));
                             ch.setCustomNameVisible(true);
                             ch.setGlowing(true);
                         }
@@ -566,6 +564,12 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
         long now = System.currentTimeMillis();
         Long until = targetCooldown.get(key);
         arrow.remove();
+        double minDist = s.getDouble("min-distance", 10);
+        if (p.getWorld().equals(hit.getWorld())
+                && p.getLocation().distance(hit.getLocation().add(0.5, 0.5, 0.5)) < minDist) {
+            p.sendActionBar(txt("&cОтойди дальше: нужно минимум " + (int) minDist + " м"));
+            return;
+        }
         if (until != null && now < until) {
             p.sendActionBar(txt("&7Мишень ещё восстанавливается..."));
             return;
@@ -593,7 +597,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
         }
         hit.getWorld().spawnParticle(Particle.CRIT, center, 10, 0.3, 0.3, 0.3, 0.1);
         giveTokens(p, z.id, amt(value),
-                (bullseye ? " &c&l(ЯБЛОЧКО!)" : "") + String.format(Locale.US, " &7(%.0f м)", dist));
+                (bullseye ? " &c(ЯБЛОЧКО!)" : "") + String.format(Locale.US, " &7(%.0f м)", dist));
     }
 
     // ====================== Рыбалка ======================
@@ -626,13 +630,165 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 int amount = Math.min(64, amt(base));
                 item.setItemStack(token(z.id, amount));
                 e.setExpToDrop(0);
-                p.sendActionBar(txt(gold ? "&6&lЗолотая рыбка! &e+" + amount + " токенов" : "&e+" + amount + " токенов"));
+                p.sendActionBar(txt(gold ? "&6Золотая рыбка! &e+" + amount + " токенов" : "&e+" + amount + " токенов"));
                 if (gold) {
                     p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.5f);
                 }
             }
             default -> {
             }
+        }
+    }
+
+    // ====================== Босс ======================
+
+    private Location findSpot(World w, Zone z, int x, int zz) {
+        for (int y = z.minY - 1; y <= z.maxY - 2; y++) {
+            Block floor = w.getBlockAt(x, y, zz);
+            Block a1 = w.getBlockAt(x, y + 1, zz);
+            Block a2 = w.getBlockAt(x, y + 2, zz);
+            if (floor.getType().isSolid() && a1.isPassable() && a2.isPassable() && !a1.isLiquid()) {
+                return new Location(w, x + 0.5, y + 1, zz + 0.5);
+            }
+        }
+        return null;
+    }
+
+    private boolean bossAlive(Zone z, World w) {
+        for (LivingEntity le : w.getLivingEntities()) {
+            Integer id = le.getPersistentDataContainer().get(bossKey, PersistentDataType.INTEGER);
+            if (id != null && id == z.id && !le.isDead()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void tickBosses() {
+        long now = System.currentTimeMillis();
+        for (Zone z : zones.values()) {
+            if (z.type != ZType.BOSS) {
+                continue;
+            }
+            World w = Bukkit.getWorld(z.world);
+            if (w == null) {
+                continue;
+            }
+            long interval = (long) (zoneCfg(z.id).getDouble("spawn-interval-minutes", 30) * 60_000L);
+            Long next = nextBossSpawn.get(z.id);
+            if (next == null) {
+                nextBossSpawn.put(z.id, now + interval);
+                continue;
+            }
+            if (now < next) {
+                continue;
+            }
+            // ждём, пока рядом кто-то будет и чанк загружен
+            if (!w.isChunkLoaded(((z.minX + z.maxX) / 2) >> 4, ((z.minZ + z.maxZ) / 2) >> 4)) {
+                continue;
+            }
+            if (bossAlive(z, w)) {
+                nextBossSpawn.put(z.id, now + interval);
+                continue;
+            }
+            if (spawnBoss(z)) {
+                nextBossSpawn.put(z.id, now + interval);
+            }
+        }
+    }
+
+    private boolean spawnBoss(Zone z) {
+        World w = Bukkit.getWorld(z.world);
+        if (w == null) {
+            return false;
+        }
+        ConfigurationSection s = zoneCfg(z.id);
+        EntityType et;
+        try {
+            et = EntityType.valueOf(s.getString("entity", "WITHER_SKELETON").toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            et = EntityType.WITHER_SKELETON;
+        }
+        Location loc = findSpot(w, z, (z.minX + z.maxX) / 2, (z.minZ + z.maxZ) / 2);
+        for (int i = 0; loc == null && i < 20; i++) {
+            loc = findSpot(w, z, z.minX + rnd.nextInt(z.maxX - z.minX + 1), z.minZ + rnd.nextInt(z.maxZ - z.minZ + 1));
+        }
+        if (loc == null) {
+            getLogger().warning("Не нашлось места для босса в локации " + z.id + " (нужен пол и 2 блока воздуха).");
+            return false;
+        }
+        Entity ent = w.spawnEntity(loc, et);
+        if (!(ent instanceof LivingEntity le)) {
+            ent.remove();
+            return false;
+        }
+        String name = s.getString("boss-name", "Босс");
+        le.customName(txt("&c" + name));
+        le.setCustomNameVisible(true);
+        le.setRemoveWhenFarAway(false);
+        le.setPersistent(true);
+        le.getPersistentDataContainer().set(bossKey, PersistentDataType.INTEGER, z.id);
+        double hp = Math.max(1, s.getDouble("health", 1000));
+        AttributeInstance attr = le.getAttribute(Attribute.MAX_HEALTH);
+        if (attr != null) {
+            try {
+                attr.setBaseValue(hp);
+            } catch (IllegalArgumentException ex) {
+                getLogger().warning("Серверу не нравится столько здоровья. Подними лимит в spigot.yml (attribute.maxHealth.max).");
+            }
+            le.setHealth(Math.min(attr.getValue(), hp));
+        }
+        Bukkit.broadcast(txt("&8[&6Токены&8] &cБосс &f" + name + " &cпоявился: " + s.getString("name", "локация " + z.id)));
+        return true;
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBossDamage(EntityDamageByEntityEvent e) {
+        if (!(e.getEntity() instanceof LivingEntity boss)
+                || !boss.getPersistentDataContainer().has(bossKey, PersistentDataType.INTEGER)) {
+            return;
+        }
+        Player damager = null;
+        if (e.getDamager() instanceof Player pl) {
+            damager = pl;
+        } else if (e.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Player shooter) {
+            damager = shooter;
+        }
+        if (damager == null) {
+            return;
+        }
+        double dmg = Math.min(e.getFinalDamage(), boss.getHealth());
+        bossDamage.computeIfAbsent(boss.getUniqueId(), k -> new HashMap<>())
+                .merge(damager.getUniqueId(), dmg, Double::sum);
+    }
+
+    @EventHandler
+    public void onBossDeath(EntityDeathEvent e) {
+        LivingEntity le = e.getEntity();
+        Integer zid = le.getPersistentDataContainer().get(bossKey, PersistentDataType.INTEGER);
+        if (zid == null) {
+            return;
+        }
+        e.getDrops().clear();
+        e.setDroppedExp(0);
+        Map<UUID, Double> dmg = bossDamage.remove(le.getUniqueId());
+        if (dmg == null || dmg.isEmpty()) {
+            return;
+        }
+        ConfigurationSection s = zoneCfg(zid);
+        int total = amt(s.getDouble("reward", 500));
+        double sum = 0;
+        for (double d : dmg.values()) {
+            sum += d;
+        }
+        Bukkit.broadcast(txt("&8[&6Токены&8] &cБосс &f" + s.getString("boss-name", "Босс") + " &cубит!"));
+        for (Map.Entry<UUID, Double> en : dmg.entrySet()) {
+            Player pl = Bukkit.getPlayer(en.getKey());
+            if (pl == null || sum <= 0) {
+                continue;
+            }
+            int share = (int) Math.max(1, Math.round(total * (en.getValue() / sum)));
+            giveTokens(pl, zid, share, " &7(награда за босса)");
         }
     }
 
@@ -679,7 +835,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     private boolean cmdZone(CommandSender sender, String[] args) {
         Player p = sender instanceof Player pl ? pl : null;
         if (args.length == 0) {
-            msg(sender, "/tz pos1 | pos2 | create <1-9> | delete <1-9> | list | give <игрок> <локация> <кол-во> | reload");
+            msg(sender, "/tz pos1 | pos2 | create <1-9> | delete <1-9> | list | give <игрок> <локация> <кол-во> | boss <номер> | reload");
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -760,6 +916,15 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 giveTokens(target, id, n, null);
                 msg(sender, "Выдано " + n + " токенов локации " + id + " игроку " + target.getName());
             }
+            case "boss" -> {
+                Integer id = args.length > 1 ? parseInt(args[1]) : null;
+                Zone z = id == null ? null : zones.get(id);
+                if (z == null || z.type != ZType.BOSS) {
+                    msg(sender, "&cНужна созданная зона типа BOSS: /tz boss <номер>");
+                    return true;
+                }
+                msg(sender, spawnBoss(z) ? "Босс заспавнен." : "&cНе удалось заспавнить босса (см. консоль).");
+            }
             case "reload" -> {
                 reloadConfig();
                 for (Zone z : zones.values()) {
@@ -776,7 +941,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
         if (cmd.getName().equalsIgnoreCase("tokenzone") && args.length == 1) {
             List<String> out = new ArrayList<>();
-            for (String s : List.of("pos1", "pos2", "create", "delete", "list", "give", "reload")) {
+            for (String s : List.of("pos1", "pos2", "create", "delete", "list", "give", "boss", "reload")) {
                 if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                     out.add(s);
                 }

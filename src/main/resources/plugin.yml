@@ -9,7 +9,7 @@ commands:
     description: Управление локациями (админ)
     aliases: [tz]
     permission: tokenzones.admin
-    usage: /tokenzone <pos1|pos2|create|delete|list|give|reload>
+    usage: /tokenzone <pos1|pos2|create|delete|list|give|boss|reload>
   tokens:
     description: Показать твои токены
     usage: /tokens

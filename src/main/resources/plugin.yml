@@ -1,0 +1,20 @@
+name: TokenZones
+version: 1.0.0
+main: ru.tokenzones.TokenZones
+api-version: '1.21'
+description: Локации с добычей токенов
+
+commands:
+  tokenzone:
+    description: Управление локациями (админ)
+    aliases: [tz]
+    permission: tokenzones.admin
+    usage: /tokenzone <pos1|pos2|create|delete|list|give|reload>
+  tokens:
+    description: Показать твои токены
+    usage: /tokens
+
+permissions:
+  tokenzones.admin:
+    description: Админ-доступ к плагину
+    default: op

@@ -55,6 +55,14 @@ zones:
     reward: 1
     respawn-ticks: 20
 
+  5:
+    name: "Паркур"
+    type: PARKOUR
+    token-material: LIME_DYE
+    token-name: "&aТокен 5-й локации"
+    reward: 15              # токенов за прохождение до финиша
+    min-time-seconds: 5     # быстрее этого финиш не засчитывается (защита от срезания пути)
+
   6:
     name: "Рыбалка"
     type: FISHING
@@ -82,5 +90,5 @@ zones:
     entity: WITHER_SKELETON    # любой моб: ZOMBIE, SKELETON, IRON_GOLEM, RAVAGER...
     boss-name: "Босс"
     health: 1000               # здоровье босса
-    reward: 500                # всего токенов за босса, делится между игроками по нанесённому урону
+    reward-stacks: 4           # сколько стаков токенов выпадает (4 = 256), делится между игроками по нанесённому урону
     spawn-interval-minutes: 30 # раз в сколько минут появляется

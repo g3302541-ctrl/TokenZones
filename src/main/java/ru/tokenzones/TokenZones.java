@@ -108,8 +108,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     // ====================== Поля ======================
 
     private static final Set<Material> PUMPKIN_BLOCKS = Set.of(Material.PUMPKIN, Material.MELON, Material.JACK_O_LANTERN);
-    private static final Set<Material> GRAVE_BLOCKS = Set.of(Material.SOUL_SAND, Material.SOUL_SOIL, Material.GRAVEL,
-            Material.DIRT, Material.COARSE_DIRT);
+    private static final Set<Material> GRAVE_BLOCKS = Set.of(Material.SOUL_SAND);
     private static final Set<Material> BERRY_BLOCKS = Set.of(Material.SWEET_BERRY_BUSH);
 
     private final Map<Integer, Zone> zones = new TreeMap<>();
@@ -226,6 +225,21 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+
+    private Set<Material> graveBlocks(ConfigurationSection s) {
+        List<String> names = s.getStringList("blocks");
+        if (names.isEmpty()) {
+            return GRAVE_BLOCKS;
+        }
+        Set<Material> out = new HashSet<>();
+        for (String n : names) {
+            Material mm = Material.matchMaterial(n);
+            if (mm != null) {
+                out.add(mm);
+            }
+        }
+        return out;
     }
 
     // ====================== Сохранение локаций ======================
@@ -432,7 +446,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 giveTokens(p, z.id, amt(s.getDouble("reward", 1)), null);
             }
             case GRAVE -> {
-                if (!GRAVE_BLOCKS.contains(m)) {
+                if (!graveBlocks(s).contains(m)) {
                     return;
                 }
                 if (!hasTool(p, "_SHOVEL")) {
@@ -709,11 +723,10 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
             return;
         }
         Player p = e.getPlayer();
-        if (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR || p.isFlying()) {
-            return;
-        }
+        boolean exempt = p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR
+                || p.isFlying();
         for (Zone z : zones.values()) {
-            if (z.type != ZType.PARKOUR || !z.hasStart || !to.getWorld().getName().equals(z.world)) {
+            if (z.type != ZType.PARKOUR || !to.getWorld().getName().equals(z.world)) {
                 continue;
             }
             int x = to.getBlockX();
@@ -723,19 +736,21 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 runStart.remove(p.getUniqueId());
                 continue;
             }
+            boolean atFinish = z.hasFinish && z.fx == x && z.fz == zz && y >= z.fy && y <= z.fy + 2;
+            if (exempt) {
+                if (atFinish) {
+                    p.sendActionBar(txt("&7Финиш. В креативе и в полёте токены не выдаются"));
+                }
+                return;
+            }
             if (y < z.minY) {
-                if (y >= z.minY - 64) {
+                if (z.hasStart && y >= z.minY - 64) {
                     sendToStart(p, z); // упал — на старт
                 }
                 return;
             }
-            if (y > z.maxY) {
-                continue;
-            }
             long now = System.currentTimeMillis();
             runStart.putIfAbsent(p.getUniqueId(), now);
-            boolean atFinish = z.hasFinish && z.fy == y && z.fx == x && z.fz == zz
-                    || z.hasFinish && z.fy == y - 1 && z.fx == x && z.fz == zz;
             if (atFinish && !parkourBusy.contains(p.getUniqueId())) {
                 ConfigurationSection s = zoneCfg(z.id);
                 long minMs = (long) (s.getDouble("min-time-seconds", 5) * 1000);
@@ -745,7 +760,11 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 } else {
                     giveTokens(p, z.id, amt(s.getDouble("reward", 15)), " &7(финиш!)");
                 }
-                sendToStart(p, z);
+                if (z.hasStart) {
+                    sendToStart(p, z);
+                } else {
+                    runStart.put(p.getUniqueId(), now);
+                }
             }
             return;
         }
@@ -1003,7 +1022,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     private boolean cmdZone(CommandSender sender, String[] args) {
         Player p = sender instanceof Player pl ? pl : null;
         if (args.length == 0) {
-            msg(sender, "/tz pos1 | pos2 | create <1-9> | delete <1-9> | list | give <игрок> <локация> <кол-во> | setstart <номер> | setfinish <номер> | boss <номер> | reload");
+            msg(sender, "/tz pos1 | pos2 | create <1-9> | delete <1-9> | list | give <игрок> <локация> <кол-во> | setstart <номер> | setfinish <номер> | check <номер> | boss <номер> | reload");
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -1124,7 +1143,32 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
                 z.fy = fb.getY();
                 z.fz = fb.getZ();
                 saveZones();
-                msg(p, "Финиш установлен на блоке: &e" + fb.getType());
+                msg(p, "Финиш установлен на блоке: &e" + fb.getType() + " &7(" + fb.getX() + " " + fb.getY() + " "
+                        + fb.getZ() + ")");
+                if (fb.getX() < z.minX || fb.getX() > z.maxX || fb.getZ() < z.minZ || fb.getZ() > z.maxZ) {
+                    msg(p, "&cВнимание: финиш вне зоны по горизонтали, расширь зону.");
+                }
+            }
+            case "check" -> {
+                Integer id = args.length > 1 ? parseInt(args[1]) : null;
+                Zone z = id == null ? null : zones.get(id);
+                if (z == null) {
+                    msg(sender, "&cТакой локации нет: /tz check <номер>");
+                    return true;
+                }
+                sender.sendMessage(txt("&7Зона " + z.id + ": тип &f" + z.type + "&7, мир &f" + z.world));
+                sender.sendMessage(txt("&7Границы: &f" + z.minX + "," + z.minY + "," + z.minZ + " -> "
+                        + z.maxX + "," + z.maxY + "," + z.maxZ));
+                if (z.type == ZType.PARKOUR) {
+                    sender.sendMessage(txt("&7Старт: " + (z.hasStart ? "&aесть" : "&cне задан")));
+                    sender.sendMessage(txt("&7Финиш: " + (z.hasFinish
+                            ? "&a" + z.fx + " " + z.fy + " " + z.fz : "&cне задан")));
+                }
+                if (p != null) {
+                    Location l = p.getLocation();
+                    sender.sendMessage(txt("&7Ты стоишь на: &f" + l.getBlockX() + " " + l.getBlockY() + " " + l.getBlockZ()
+                            + "&7, в зоне: " + (z.contains(l) ? "&aда" : "&cнет")));
+                }
             }
             case "boss" -> {
                 Integer id = args.length > 1 ? parseInt(args[1]) : null;
@@ -1157,7 +1201,7 @@ public final class TokenZones extends JavaPlugin implements Listener, TabExecuto
     public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
         if (cmd.getName().equalsIgnoreCase("tokenzone") && args.length == 1) {
             List<String> out = new ArrayList<>();
-            for (String s : List.of("pos1", "pos2", "create", "delete", "list", "give", "setstart", "setfinish", "boss", "reload")) {
+            for (String s : List.of("pos1", "pos2", "create", "delete", "list", "give", "setstart", "setfinish", "check", "boss", "reload")) {
                 if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                     out.add(s);
                 }
